@@ -34,6 +34,7 @@ xcodebuild -scheme SmartCache -destination 'generic/platform=iOS Simulator' \
 | `Sources/SmartCache/DiskStore.swift` | the disk tier, plain `FileManager` |
 | `Sources/SmartCache/Conformances/` | `Data`, `Codable`, `CachedImage` |
 | `Tests/SmartCacheTests/` | vocabulary, store, eviction, tier ladder, fetching, conformances |
+| `Example/` | the demo app, three cache modes on one screen |
 | `skills/smartcache/SKILL.md` | the Agent Skill for users of the package |
 
 ## Code style
