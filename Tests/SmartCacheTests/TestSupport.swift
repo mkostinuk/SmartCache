@@ -34,3 +34,11 @@ func temporaryDirectory() -> URL{
         .appendingPathComponent("SmartCacheTests", isDirectory: true)
         .appendingPathComponent(UUID().uuidString, isDirectory: true)
 }
+
+actor CallCounter{
+    private(set) var count = 0
+
+    func bump(){
+        count += 1
+    }
+}

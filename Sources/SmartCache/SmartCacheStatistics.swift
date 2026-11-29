@@ -8,6 +8,10 @@ public struct SmartCacheStatistics: Sendable, Equatable{
     public var compressedHits = 0
     /// Lookups served from a file.
     public var diskHits = 0
+    /// Lookups that had to run the fetch closure.
+    public var misses = 0
+    /// Fetches that were skipped because an identical fetch was already running.
+    public var coalescedFetches = 0
     /// Entries that were pushed to a slower tier instead of being dropped.
     public var demotions = 0
     /// Entries that were dropped to stay inside the budget.
@@ -25,5 +29,14 @@ public struct SmartCacheStatistics: Sendable, Equatable{
     /// Hits across every tier.
     public var hits: Int{
         memoryHits + compressedHits + diskHits
+    }
+
+    /// Share of lookups that were served by the cache, from `0` to `1`.
+    public var hitRate: Double{
+        let total = hits + misses
+        guard total > 0 else{
+            return 0
+        }
+        return Double(hits) / Double(total)
     }
 }

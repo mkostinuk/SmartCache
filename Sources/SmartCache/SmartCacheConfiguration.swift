@@ -34,6 +34,12 @@ public struct SmartCacheConfiguration: Sendable{
     /// Refetch cost assumed for values inserted without one.
     public var defaultCost: CacheCost
 
+    /// Tells the cache whether the current connection is metered.
+    ///
+    /// Left `nil`, nothing is treated as metered. Wire it to `NWPathMonitor`
+    /// if you want cellular downloads to be kept longer.
+    public var isMetered: (@Sendable () -> Bool)?
+
     /// Creates a configuration.
     /// - Parameters:
     ///   - memoryLimit: How many bytes the cache may hold in memory.
@@ -44,6 +50,7 @@ public struct SmartCacheConfiguration: Sendable{
     ///   - name: Name used for the default disk folder.
     ///   - meteredCostMultiplier: How much more a metered fetch is worth.
     ///   - defaultCost: Refetch cost assumed for values inserted without one.
+    ///   - isMetered: Tells the cache whether the connection is metered.
     public init(
         memoryLimit: Int = 32 * 1024 * 1024,
         diskLimit: Int = 128 * 1024 * 1024,
@@ -52,7 +59,8 @@ public struct SmartCacheConfiguration: Sendable{
         diskDirectory: URL? = nil,
         name: String = "default",
         meteredCostMultiplier: Double = 2,
-        defaultCost: CacheCost = .unknown
+        defaultCost: CacheCost = .unknown,
+        isMetered: (@Sendable () -> Bool)? = nil
     ){
         self.memoryLimit = max(0, memoryLimit)
         self.diskLimit = max(0, diskLimit)
@@ -62,6 +70,7 @@ public struct SmartCacheConfiguration: Sendable{
         self.name = name
         self.meteredCostMultiplier = max(1, meteredCostMultiplier)
         self.defaultCost = defaultCost
+        self.isMetered = isMetered
     }
 
     /// Thirty-two megabytes in memory, 128 MB on disk, all three tiers, ranked by ``EvictionPolicy/gdsf``.

@@ -1,29 +1,29 @@
 import Foundation
 
-/// A cache that keeps track of what each value cost to obtain.
+/// A cache that decides what to keep by how expensive it is to get back.
 ///
-/// Every entry carries a ``CacheCost`` — how long a refetch would take — and
-/// the number of times it has been read. When the cache runs out of budget it
-/// ranks entries by cost, size and use through an ``EvictionPolicy``, so an
-/// image that takes two seconds to download again outlives one that takes five
-/// milliseconds to read from disk.
+/// `NSCache` drops whatever it feels like: an image that takes two seconds to
+/// download again and an image that takes five milliseconds to read from disk
+/// look the same to it. `SmartCache` measures the refetch time itself and
+/// ranks entries by cost, size and how often they are used, so the expensive
+/// ones survive the longest.
 ///
-/// Eviction is not a yes-or-no decision either. Before an entry is dropped it
-/// is pushed down the ``StorageTier`` ladder: decoded in memory, encoded in
-/// memory, a file on disk, gone. For decoded images that ladder is worth a lot
-/// of memory.
-///
-/// The ladder is cost-aware too: an entry that is cheaper to fetch again than
-/// to read back from disk is dropped instead of being written out.
+/// It also does not treat eviction as a yes-or-no decision. Before an entry is
+/// dropped it is pushed down the ``StorageTier`` ladder: decoded in memory,
+/// encoded in memory, a file on disk, gone. For decoded images that ladder is
+/// worth a lot of memory.
 ///
 /// ```swift
-/// let cache = SmartCache<String, Data>()
-/// await cache.insert(payload, for: "profile", cost: CacheCost(seconds: 0.4))
-/// let cached = await cache.value(for: "profile")
+/// let cache = SmartCache<URL, Data>()
+///
+/// let data = try await cache.value(for: url){
+///     try await URLSession.shared.data(from: url).0
+/// }
 /// ```
 ///
-/// The type is an `actor`, so concurrent lookups and inserts are safe without
-/// any locking on the caller's side.
+/// The fetch closure is timed, and that time becomes the entry's
+/// ``CacheCost``. Nothing else has to be configured. Two concurrent lookups
+/// for the same key run the closure once.
 public actor SmartCache<Key: Hashable & Sendable, Value: SmartCacheValue>{
     /// Limits and rules this instance runs by.
     public let configuration: SmartCacheConfiguration
@@ -35,7 +35,13 @@ public actor SmartCache<Key: Hashable & Sendable, Value: SmartCacheValue>{
     var diskBytes = 0
     var diskReadSeconds: TimeInterval = 0.005
     var diskReadSamples = 0
+    var running: [Key: Task<FetchOutcome, Error>] = [:]
     let disk: DiskStore?
+
+    struct FetchOutcome: Sendable{
+        let value: Value
+        let seconds: TimeInterval
+    }
 
     /// Creates a cache.
     /// - Parameter configuration: Limits and rules; ``SmartCacheConfiguration/default`` allows 32 MB in memory.
@@ -56,8 +62,48 @@ public actor SmartCache<Key: Hashable & Sendable, Value: SmartCacheValue>{
 
     // MARK: - Reading
 
-    /// Returns the cached value, or `nil` on a miss.
+    /// Returns the cached value, or loads it and caches it with the refetch time it just measured.
+    ///
+    /// - Parameters:
+    ///   - key: Key to look up.
+    ///   - fetch: Runs only on a miss. The time it takes becomes the entry's ``CacheCost``.
+    /// - Returns: The cached or freshly loaded value.
+    /// - Throws: Whatever `fetch` throws.
+    public func value(for key: Key, fetch: @escaping @Sendable () async throws -> Value) async throws -> Value{
+        if let hit = read(key){
+            return hit
+        }
+
+        if let inFlight = running[key]{
+            counters.coalescedFetches += 1
+            return try await inFlight.value.value
+        }
+
+        let metered = configuration.isMetered?() ?? false
+        let task = Task.detached{ () throws -> FetchOutcome in
+            let clock = ContinuousClock()
+            let start = clock.now
+            let value = try await fetch()
+            return FetchOutcome(value: value, seconds: (clock.now - start).seconds)
+        }
+        running[key] = task
+
+        do{
+            let outcome = try await task.value
+            running[key] = nil
+            counters.misses += 1
+            insert(outcome.value, for: key, cost: CacheCost(seconds: outcome.seconds, isMetered: metered))
+            return outcome.value
+        } catch{
+            running[key] = nil
+            counters.misses += 1
+            throw error
+        }
+    }
+
+    /// Returns the cached value without loading anything.
     /// - Parameter key: Key to look up.
+    /// - Returns: The value, decoded if it was on a lower tier, or `nil` on a miss.
     public func value(for key: Key) -> Value?{
         read(key)
     }
@@ -136,6 +182,7 @@ public actor SmartCache<Key: Hashable & Sendable, Value: SmartCacheValue>{
     /// Drops every entry.
     public func removeAll(){
         entries.removeAll()
+        running.removeAll()
         memoryBytes = 0
         diskBytes = 0
         inflation = 0
