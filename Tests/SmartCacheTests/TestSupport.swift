@@ -38,6 +38,10 @@ func temporaryDirectory() -> URL{
 actor CallCounter{
     private(set) var count = 0
 
+    var isIdle: Bool{
+        count < 1
+    }
+
     func bump(){
         count += 1
     }

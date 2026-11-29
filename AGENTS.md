@@ -7,7 +7,7 @@ package, read `skills/smartcache/SKILL.md` instead.
 
 ```bash
 swift build          # must finish with zero warnings
-swift test           # swift-testing, 34 tests
+swift test           # swift-testing, 37 tests
 ```
 
 SwiftLint runs as a build tool plugin on every `swift build`, so a lint violation
@@ -32,6 +32,7 @@ xcodebuild -scheme SmartCache -destination 'generic/platform=iOS Simulator' \
 | `Sources/SmartCache/EvictionPolicy.swift` | GDSF, LRU, custom scoring |
 | `Sources/SmartCache/CacheEntry.swift` | internal entry, not public |
 | `Sources/SmartCache/DiskStore.swift` | the disk tier, plain `FileManager` |
+| `Sources/SmartCache/FetchCrowd.swift` | lock-guarded waiter count behind fetch cancellation |
 | `Sources/SmartCache/Conformances/` | `Data`, `Codable`, `CachedImage` |
 | `Tests/SmartCacheTests/` | vocabulary, store, eviction, tier ladder, fetching, conformances |
 | `Example/` | the demo app, three cache modes on one screen |
@@ -77,6 +78,13 @@ xcodebuild -scheme SmartCache -destination 'generic/platform=iOS Simulator' \
   so that concurrent fetches are not serialised by the actor.
 - **`running[key]` must be set before the first `await`.** Otherwise two callers
   both miss, both start a fetch, and request coalescing quietly stops working.
+- **A cancelled caller must not cancel a fetch others still want.** `FetchCrowd`
+  counts the callers awaiting a key; the cancellation handler cancels the shared
+  task only when it was the last one. The handler runs outside the actor, which
+  is why the count is a lock and not actor state.
+- **`peek(for:)` must stay side-effect free.** It is what the demo and any debug
+  view use to show the cache without reshaping it: no hit counted, no frequency
+  raised, no promotion, no `enforceLimits()`.
 
 ## When the public API changes
 

@@ -19,10 +19,14 @@ a file on disk → gone. For decoded images that ladder is worth a lot of memory
 - **Costs are measured, not configured.** `value(for:fetch:)` times your fetch
   closure and stores that time as the entry's cost.
 - **Four outcomes instead of two.** Keep decoded, compress, spill to disk, drop.
-  An entry only ever drops out of the bottom of the ladder.
+  An entry walks down the ladder while each step is worth taking, and is dropped
+  outright when it is not: encoding that does not shrink the entry is skipped,
+  and so is a disk write for something cheaper to refetch than to read back.
 - **It knows when disk is pointless.** The cache tracks how long its own disk
   reads take, and an entry cheaper to refetch than to read back is simply dropped.
-- **Request coalescing.** Two concurrent lookups for one key run the fetch once.
+- **Request coalescing, with cancellation.** Two concurrent lookups for one key
+  run the fetch once, and the shared fetch is cancelled when the last caller
+  waiting on it goes away — a scrolled-away list keeps nothing alive.
 - **Metered connections count double.** Wire `isMetered` to `NWPathMonitor` and
   cellular downloads are kept longer than Wi-Fi ones.
 - **Numbers you can show.** `statistics` reports hits per tier, bytes held and
@@ -36,7 +40,8 @@ a file on disk → gone. For decoded images that ladder is worth a lot of memory
 |---|---|
 | Swift | 6.0 or newer |
 | Platforms | iOS 17+, macOS 14+, tvOS 17+, watchOS 10+ |
-| Dependencies | none at runtime (SwiftLint only when building the package itself) |
+| Runtime dependencies | none |
+| Build dependencies | SwiftLint, as a build tool plugin. SwiftPM puts it in your dependency graph too, and Xcode asks you to trust the plugin once. |
 
 ## Installation
 
@@ -45,7 +50,7 @@ repository URL. Or in `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/mkostinuk/SmartCache", from: "1.0.0")
+    .package(url: "https://github.com/mkostinuk/SmartCache", from: "1.1.0")
 ]
 ```
 
@@ -178,6 +183,15 @@ print(stats.demotions, stats.evictions) // pushed down vs actually thrown away
 measured refetch costs of every hit, minus the disk read time when the hit came
 from a file.
 
+To show what is cached without disturbing it, use `peek(for:)`. A normal
+`value(for:)` is a real lookup: it raises the entry's frequency and pulls it back
+up the ladder, so a debug view that walks every key would reshuffle the cache it
+is trying to display.
+
+```swift
+let stillHere = await cache.peek(for: key)
+```
+
 ## What it deliberately does not do
 
 - **The disk tier is not persistent storage.** It is a spill tier for the lifetime
@@ -188,6 +202,11 @@ from a file.
   comfortable with, or call `removeAll()` from your own warning handler.
 - **Disk reads and writes happen on the cache's actor.** Fine for images and JSON,
   not meant for hundreds of megabytes per second.
+- **The compressed tier only helps when encoding actually shrinks the value.**
+  It is skipped when `encodedForStorage()` is not smaller than the entry's
+  in-memory footprint, which is always the case for `Data` and for any type whose
+  stored form is its memory form. Such entries go straight to disk, or are
+  dropped if a refetch is cheaper than a disk read.
 
 ## Example app
 

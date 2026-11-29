@@ -32,6 +32,10 @@ public struct SmartCacheStatistics: Sendable, Equatable{
     }
 
     /// Share of lookups that were served by the cache, from `0` to `1`.
+    ///
+    /// Only ``hits`` and ``misses`` count. A lookup that joined a fetch already
+    /// in flight is neither, so a burst of concurrent lookups for one cold key
+    /// reports a low rate even though the network saw a single request.
     public var hitRate: Double{
         let total = hits + misses
         guard total > 0 else{

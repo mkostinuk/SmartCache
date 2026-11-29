@@ -32,7 +32,7 @@ actor SmartCacheLoader: ImageLoading{
     }
 
     func cachedImage(for message: ChatMessage) async -> UIImage?{
-        await cache.value(for: message.id)?.image
+        await cache.peek(for: message.id)?.image
     }
 
     func report() async -> LoaderReport{

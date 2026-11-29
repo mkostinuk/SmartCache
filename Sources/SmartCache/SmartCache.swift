@@ -23,7 +23,8 @@ import Foundation
 ///
 /// The fetch closure is timed, and that time becomes the entry's
 /// ``CacheCost``. Nothing else has to be configured. Two concurrent lookups
-/// for the same key run the closure once.
+/// for the same key run the closure once, and the shared fetch is cancelled
+/// when the last caller waiting on it goes away.
 public actor SmartCache<Key: Hashable & Sendable, Value: SmartCacheValue>{
     /// Limits and rules this instance runs by.
     public let configuration: SmartCacheConfiguration
@@ -36,6 +37,7 @@ public actor SmartCache<Key: Hashable & Sendable, Value: SmartCacheValue>{
     var diskReadSeconds: TimeInterval = 0.005
     var diskReadSamples = 0
     var running: [Key: Task<FetchOutcome, Error>] = [:]
+    var crowds: [Key: FetchCrowd] = [:]
     let disk: DiskStore?
 
     struct FetchOutcome: Sendable{
@@ -74,9 +76,9 @@ public actor SmartCache<Key: Hashable & Sendable, Value: SmartCacheValue>{
             return hit
         }
 
-        if let inFlight = running[key]{
+        if let inFlight = running[key], let crowd = crowds[key]{
             counters.coalescedFetches += 1
-            return try await inFlight.value.value
+            return try await wait(on: inFlight, with: crowd).value
         }
 
         let metered = configuration.isMetered?() ?? false
@@ -84,21 +86,47 @@ public actor SmartCache<Key: Hashable & Sendable, Value: SmartCacheValue>{
             let clock = ContinuousClock()
             let start = clock.now
             let value = try await fetch()
+            try Task.checkCancellation()
             return FetchOutcome(value: value, seconds: (clock.now - start).seconds)
         }
+        let crowd = FetchCrowd()
         running[key] = task
+        crowds[key] = crowd
 
         do{
-            let outcome = try await task.value
-            running[key] = nil
+            let outcome = try await wait(on: task, with: crowd)
+            forgetFetch(key)
             counters.misses += 1
             insert(outcome.value, for: key, cost: CacheCost(seconds: outcome.seconds, isMetered: metered))
             return outcome.value
         } catch{
-            running[key] = nil
+            forgetFetch(key)
             counters.misses += 1
             throw error
         }
+    }
+
+    private nonisolated func wait(
+        on task: Task<FetchOutcome, Error>,
+        with crowd: FetchCrowd
+    ) async throws -> FetchOutcome{
+        let ticket = crowd.join()
+        defer{
+            ticket.release()
+        }
+
+        return try await withTaskCancellationHandler{
+            try await task.value
+        } onCancel: {
+            if ticket.release(){
+                task.cancel()
+            }
+        }
+    }
+
+    private func forgetFetch(_ key: Key){
+        running[key] = nil
+        crowds[key] = nil
     }
 
     /// Returns the cached value without loading anything.
@@ -106,6 +134,33 @@ public actor SmartCache<Key: Hashable & Sendable, Value: SmartCacheValue>{
     /// - Returns: The value, decoded if it was on a lower tier, or `nil` on a miss.
     public func value(for key: Key) -> Value?{
         read(key)
+    }
+
+    /// Returns the cached value without promoting it, counting a hit or changing its ranking.
+    ///
+    /// ``value(for:)`` is a real lookup: it raises the entry's frequency and
+    /// pulls it back up the ladder. A debug view or a dashboard that only wants
+    /// to show what is cached right now must not do that, so it uses this.
+    /// - Parameter key: Key to look up.
+    /// - Returns: The value, decoded if it sits on a lower tier, or `nil` on a miss.
+    public func peek(for key: Key) -> Value?{
+        guard let entry = entries[key] else{
+            return nil
+        }
+
+        switch entry.payload{
+        case .value(let value):
+            return value
+
+        case .data(let data):
+            return try? Value.decoded(from: data)
+
+        case .file(let url):
+            guard let disk, let data = try? disk.read(url) else{
+                return nil
+            }
+            return try? Value.decoded(from: data)
+        }
     }
 
     /// Whether the key is cached.
@@ -183,6 +238,7 @@ public actor SmartCache<Key: Hashable & Sendable, Value: SmartCacheValue>{
     public func removeAll(){
         entries.removeAll()
         running.removeAll()
+        crowds.removeAll()
         memoryBytes = 0
         diskBytes = 0
         inflation = 0

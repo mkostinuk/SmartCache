@@ -7,11 +7,11 @@ struct ReportView: View{
     var body: some View{
         Grid(alignment: .leading, horizontalSpacing: 28, verticalSpacing: 12){
             GridRow{
-                metric("Очікування", report.waitedText, highlighted: true)
-                metric("Завантажень з мережі", "\(report.remoteLoads) / \(Conversation.remoteCount * DemoViewModel.passes)")
+                metric("Повний прохід", report.elapsedText, highlighted: true)
+                metric("З них у завантаженнях", report.waitedText)
             }
             GridRow{
-                metric("Завантажень усього", "\(report.loads)")
+                metric("Завантажень з мережі", "\(report.remoteLoads) / \(Conversation.remoteCount * DemoViewModel.passes)")
                 metric("Влучань", "\(report.hits)")
             }
             if showsTiers{

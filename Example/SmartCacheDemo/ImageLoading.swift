@@ -5,6 +5,7 @@ struct LoaderReport: Equatable{
     var loads = 0
     var remoteLoads = 0
     var waitedSeconds: TimeInterval = 0
+    var elapsedSeconds: TimeInterval = 0
     var hits = 0
     var offlineFallbacks = 0
     var decodedEntries = 0
@@ -13,6 +14,10 @@ struct LoaderReport: Equatable{
 
     var waitedText: String{
         String(format: "%.1f с", waitedSeconds)
+    }
+
+    var elapsedText: String{
+        String(format: "%.1f с", elapsedSeconds)
     }
 
     var memoryText: String{

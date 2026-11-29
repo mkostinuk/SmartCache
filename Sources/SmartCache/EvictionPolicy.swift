@@ -12,9 +12,10 @@ import Foundation
 /// so a big value that is cheap to fetch again loses to a small value that is
 /// expensive to fetch again, and a rarely used entry loses to a popular one.
 ///
-/// `inflation` is a rising floor. The cache remembers the score of every entry
-/// it drops, and stamps the floor of that moment onto an entry whenever the
-/// entry is written or read. An entry nobody reads any more keeps an old, low
+/// `inflation` is a rising floor. The cache raises it to the score of every
+/// entry that **leaves a tier** — whether it was demoted or dropped — and
+/// stamps the floor of that moment onto an entry whenever the entry is written
+/// or read. An entry nobody reads any more keeps an old, low
 /// stamp while the floor climbs past it, so yesterday's favourite cannot hold
 /// a slot forever.
 public struct EvictionPolicy: Sendable{

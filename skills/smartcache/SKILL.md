@@ -23,7 +23,7 @@ cache is created.
 ```swift
 // Package.swift
 dependencies: [
-    .package(url: "https://github.com/mkostinuk/SmartCache", from: "1.0.0")
+    .package(url: "https://github.com/mkostinuk/SmartCache", from: "1.1.0")
 ]
 ```
 
@@ -46,6 +46,7 @@ init(configuration: SmartCacheConfiguration = .default)
 
 func value(for key: Key, fetch: @escaping @Sendable () async throws -> Value) async throws -> Value
 func value(for key: Key) -> Value?
+func peek(for key: Key) -> Value?
 func insert(_ value: Value, for key: Key, cost: CacheCost? = nil)
 func remove(_ key: Key)
 func removeAll()
@@ -61,7 +62,12 @@ let configuration: SmartCacheConfiguration
 
 `value(for:fetch:)` is the method to use in almost every case. It returns a cached
 value when there is one, otherwise it runs `fetch`, times it, and stores the value
-with that time as its cost. Concurrent calls for the same key run `fetch` once.
+with that time as its cost. Concurrent calls for the same key run `fetch` once, and
+that shared fetch is cancelled once the last caller awaiting it is cancelled.
+
+`peek(for:)` is the read that changes nothing: no hit counted, no frequency raised,
+no promotion. Use it for debug views and dashboards; `value(for:)` is a real lookup
+and walking every key with it reshuffles the cache.
 
 ```swift
 import SmartCache
@@ -125,13 +131,25 @@ static let `default`: SmartCacheConfiguration
 static func memoryOnly(limit: Int, compressing: Bool = true) -> SmartCacheConfiguration
 ```
 
-All properties are `var`, so a configuration can be built and then adjusted.
+All properties are `var`, so a configuration can be built up before it is handed
+to a cache. Do not mutate it afterwards: the normalisation (`tiers.sorted()`,
+clamping the limits) runs in `init`, so an out-of-order `tiers` array or a negative
+limit assigned later silently breaks the ladder and the budget.
 
 ### `StorageTier`
 
 `.memory` (decoded) → `.compressed` (encoded, still in RAM) → `.disk` (a file).
-An entry is pushed one step down the ladder each time the cache is over budget,
-and is dropped only from the bottom. Leave a tier out of `tiers` to disable it.
+When the cache is over budget it pushes the lowest-scoring entry one step down —
+but only while the step is worth taking, otherwise the entry is dropped there and
+then. Two cases drop an entry straight from `.memory`:
+
+- `encodedForStorage()` is **not smaller** than the entry's in-memory footprint, so
+  `.compressed` would free nothing. This is always true for `Data`, and for any
+  type whose stored form is its memory form.
+- the entry is cheaper to fetch again than to read back from disk, so writing the
+  file would make things slower.
+
+Leave a tier out of `tiers` to disable it.
 
 ### `EvictionPolicy`
 
@@ -181,6 +199,12 @@ computed `hits` and `hitRate`.
   `configuration.isMetered = { monitor.currentPath.isExpensive }`.
 - **Use `.leastRecentlyUsed` to measure the difference**, not in production. It is
   there as a baseline for before-and-after numbers.
+- **Cancel the task, not the cache.** Cancelling a caller of `value(for:fetch:)`
+  throws `CancellationError` and, when nobody else is waiting on that key, cancels
+  the fetch itself. Your `fetch` closure has to honour cancellation for that to
+  mean anything; `URLSession`'s async methods do.
+- **Use `peek(for:)` for anything that inspects the cache** — a debug screen, a
+  metric, a screenshot. `value(for:)` promotes and counts.
 
 ## Common mistakes
 
@@ -190,10 +214,12 @@ computed `hits` and `hitRate`.
 | `insert(value, for: key)` with no `cost` for values that come from the network | Every entry scores the same, so eviction is effectively random | `value(for:fetch:)`, or pass `CacheCost(seconds:)` yourself |
 | Returning the encoded size from `cacheByteSize` | A 4 MB bitmap looks like a 200 KB entry and the memory budget is blown | Return the decoded footprint |
 | Creating two caches with the default configuration that both use the disk tier | They share `Caches/SmartCache/default` and clear each other's files | Give each one a `name` |
-| Expecting the disk tier to survive an app launch | The default folder is cleared on creation | Pass an explicit `diskDirectory` and accept that stale costs are reset |
+| Expecting the disk tier to survive an app launch | The index lives in memory only and is never rebuilt from the folder, so nothing is found on the next launch | Use a real store for persistence. An explicit `diskDirectory` only stops the folder being cleared — the files stay on disk, unreachable |
 | Calling `cache.value(for: key)` without `await` | Does not compile; `SmartCache` is an actor | `await cache.value(for: key)` |
+| Walking every key with `value(for:)` to draw a debug view | Each call promotes an entry and counts a hit, so the probe reshuffles the cache and inflates the statistics | `peek(for:)` |
+| Mutating `configuration` after the cache was created | `init` is where limits are clamped and `tiers` sorted; later edits bypass both | Build the configuration first, pass it once |
 | Wrapping a cache in a class and marking that class `@unchecked Sendable` to silence a warning | Hides a real data race in the surrounding code | The cache itself is already an actor; make the holder an actor or `Sendable` properly |
 
 ## Version
 
-This skill describes SmartCache 1.0.0.
+This skill describes SmartCache 1.1.0.

@@ -58,6 +58,8 @@ final class DemoViewModel{
 
         let total = Double(Self.passes * Conversation.messages.count)
         var done = 0.0
+        let clock = ContinuousClock()
+        let start = clock.now
 
         for pass in 0..<Self.passes{
             let order = pass.isMultiple(of: 2) ? Conversation.messages : Conversation.messages.reversed().map{ $0 }
@@ -68,7 +70,10 @@ final class DemoViewModel{
             }
         }
 
+        let spent = clock.now - start
         report = await loader.report()
+        report.elapsedSeconds = Double(spent.components.seconds)
+            + Double(spent.components.attoseconds) / 1e18
         await refreshThread()
         hasRun = true
         isRunning = false
