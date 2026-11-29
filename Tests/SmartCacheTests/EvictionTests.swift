@@ -70,7 +70,8 @@ struct EvictionTests{
     @Test("A custom policy decides on its own terms")
     func customPolicyWins() async{
         let bySize = EvictionPolicy.custom{ candidate in Double(candidate.byteSize) }
-        let cache = SmartCache<String, Blob>(configuration: SmartCacheConfiguration(memoryLimit: 10 * kilobyte, tiers: [.memory], policy: bySize))
+        let configuration = SmartCacheConfiguration(memoryLimit: 10 * kilobyte, tiers: [.memory], policy: bySize)
+        let cache = SmartCache<String, Blob>(configuration: configuration)
 
         await cache.insert(Blob(byteSize: 2 * kilobyte, marker: 1), for: "small")
         await cache.insert(Blob(byteSize: 3 * kilobyte, marker: 2), for: "medium")
