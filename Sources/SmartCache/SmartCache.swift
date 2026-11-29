@@ -8,6 +8,11 @@ import Foundation
 /// image that takes two seconds to download again outlives one that takes five
 /// milliseconds to read from disk.
 ///
+/// Eviction is not a yes-or-no decision either. Before an entry is dropped it
+/// is pushed down the ``StorageTier`` ladder: decoded in memory, then encoded
+/// in memory, then gone. For decoded images that ladder is worth a lot of
+/// memory.
+///
 /// ```swift
 /// let cache = SmartCache<String, Data>()
 /// await cache.insert(payload, for: "profile", cost: CacheCost(seconds: 0.4))
@@ -85,9 +90,10 @@ public actor SmartCache<Key: Hashable & Sendable, Value: SmartCacheValue>{
 
         let size = max(1, value.cacheByteSize)
         entries[key] = CacheEntry(
-            value: value,
+            payload: .value(value),
             tier: .memory,
             memoryBytes: size,
+            decodedBytes: size,
             cost: cost ?? configuration.defaultCost,
             frequency: 1,
             lastAccess: Date(),
@@ -95,6 +101,9 @@ public actor SmartCache<Key: Hashable & Sendable, Value: SmartCacheValue>{
         )
         memoryBytes += size
 
+        if configuration.tiers.first != .memory{
+            demoteOrEvict(key)
+        }
         enforceLimits()
     }
 
@@ -114,17 +123,61 @@ public actor SmartCache<Key: Hashable & Sendable, Value: SmartCacheValue>{
     // MARK: - Hits
 
     private func read(_ key: Key) -> Value?{
-        guard var entry = entries[key] else{
+        guard let entry = entries[key] else{
             return nil
+        }
+
+        switch entry.payload{
+        case .value(let value):
+            counters.memoryHits += 1
+            counters.secondsSaved += entry.cost.seconds
+            touch(key)
+            return value
+
+        case .data(let data):
+            guard let value = try? Value.decoded(from: data) else{
+                remove(key, countingAsEviction: true)
+                return nil
+            }
+            counters.compressedHits += 1
+            counters.secondsSaved += entry.cost.seconds
+            promote(key, to: value)
+            return value
+        }
+    }
+
+    private func touch(_ key: Key){
+        guard var entry = entries[key] else{
+            return
+        }
+        entry.frequency += 1
+        entry.lastAccess = Date()
+        entry.inflation = inflation
+        entries[key] = entry
+    }
+
+    private func promote(_ key: Key, to value: Value){
+        guard var entry = entries[key] else{
+            return
         }
 
         entry.frequency += 1
         entry.lastAccess = Date()
         entry.inflation = inflation
+
+        let canHoldDecoded = configuration.tiers.contains(.memory) && entry.decodedBytes <= configuration.memoryLimit
+        guard canHoldDecoded else{
+            entries[key] = entry
+            return
+        }
+
+        memoryBytes -= entry.memoryBytes
+        entry.payload = .value(value)
+        entry.tier = .memory
+        entry.memoryBytes = entry.decodedBytes
+        memoryBytes += entry.decodedBytes
         entries[key] = entry
 
-        counters.memoryHits += 1
-        counters.secondsSaved += entry.cost.seconds
-        return entry.value
+        enforceLimits()
     }
 }

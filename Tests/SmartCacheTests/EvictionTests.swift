@@ -7,7 +7,7 @@ struct EvictionTests{
 
     @Test("The budget is enforced on every insert")
     func budgetIsEnforced() async{
-        let cache = SmartCache<String, Blob>(configuration: SmartCacheConfiguration(memoryLimit: 10 * kilobyte))
+        let cache = SmartCache<String, Blob>(configuration: .memoryOnly(limit: 10 * kilobyte, compressing: false))
         for index in 0..<5{
             await cache.insert(Blob(byteSize: 4 * kilobyte, marker: UInt8(index)), for: "k\(index)")
         }
@@ -19,7 +19,7 @@ struct EvictionTests{
 
     @Test("GDSF drops the big cheap entry and keeps the small expensive one")
     func gdsfKeepsTheExpensiveEntry() async{
-        let cache = SmartCache<String, Blob>(configuration: SmartCacheConfiguration(memoryLimit: 18 * kilobyte))
+        let cache = SmartCache<String, Blob>(configuration: .memoryOnly(limit: 18 * kilobyte, compressing: false))
 
         await cache.insert(Blob(byteSize: 4 * kilobyte, marker: 1), for: "expensive", cost: CacheCost(seconds: 2))
         await cache.insert(Blob(byteSize: 16 * kilobyte, marker: 2), for: "cheap", cost: CacheCost(seconds: 0.01))
@@ -30,7 +30,7 @@ struct EvictionTests{
 
     @Test("The same two inserts under LRU drop the expensive one instead")
     func lruDropsTheExpensiveEntry() async{
-        let configuration = SmartCacheConfiguration(memoryLimit: 18 * kilobyte, policy: .leastRecentlyUsed)
+        let configuration = SmartCacheConfiguration(memoryLimit: 18 * kilobyte, tiers: [.memory], policy: .leastRecentlyUsed)
         let cache = SmartCache<String, Blob>(configuration: configuration)
 
         await cache.insert(Blob(byteSize: 4 * kilobyte, marker: 1), for: "expensive", cost: CacheCost(seconds: 2))
@@ -43,7 +43,7 @@ struct EvictionTests{
 
     @Test("Frequency decides between entries of the same size and cost")
     func frequencyDecides() async{
-        let cache = SmartCache<String, Blob>(configuration: SmartCacheConfiguration(memoryLimit: 13 * kilobyte))
+        let cache = SmartCache<String, Blob>(configuration: .memoryOnly(limit: 13 * kilobyte, compressing: false))
 
         await cache.insert(Blob(byteSize: 6 * kilobyte, marker: 1), for: "read", cost: CacheCost(seconds: 1))
         await cache.insert(Blob(byteSize: 6 * kilobyte, marker: 2), for: "unread", cost: CacheCost(seconds: 1))
@@ -58,7 +58,7 @@ struct EvictionTests{
 
     @Test("A metered fetch is worth more than the same fetch over wifi")
     func meteredEntriesAreWorthMore() async{
-        let cache = SmartCache<String, Blob>(configuration: SmartCacheConfiguration(memoryLimit: 10 * kilobyte))
+        let cache = SmartCache<String, Blob>(configuration: .memoryOnly(limit: 10 * kilobyte, compressing: false))
 
         await cache.insert(Blob(byteSize: 6 * kilobyte, marker: 1), for: "cellular", cost: CacheCost(seconds: 0.5, isMetered: true))
         await cache.insert(Blob(byteSize: 6 * kilobyte, marker: 2), for: "wifi", cost: CacheCost(seconds: 0.5))
@@ -70,7 +70,7 @@ struct EvictionTests{
     @Test("A custom policy decides on its own terms")
     func customPolicyWins() async{
         let bySize = EvictionPolicy.custom{ candidate in Double(candidate.byteSize) }
-        let cache = SmartCache<String, Blob>(configuration: SmartCacheConfiguration(memoryLimit: 10 * kilobyte, policy: bySize))
+        let cache = SmartCache<String, Blob>(configuration: SmartCacheConfiguration(memoryLimit: 10 * kilobyte, tiers: [.memory], policy: bySize))
 
         await cache.insert(Blob(byteSize: 2 * kilobyte, marker: 1), for: "small")
         await cache.insert(Blob(byteSize: 3 * kilobyte, marker: 2), for: "medium")
@@ -83,7 +83,7 @@ struct EvictionTests{
 
     @Test("Inflation eventually takes the slot away from a stale favourite")
     func inflationAgesOutAStaleFavourite() async{
-        let cache = SmartCache<String, Blob>(configuration: SmartCacheConfiguration(memoryLimit: 10 * kilobyte))
+        let cache = SmartCache<String, Blob>(configuration: .memoryOnly(limit: 10 * kilobyte, compressing: false))
         await cache.insert(Blob(byteSize: kilobyte, marker: 0), for: "favourite", cost: CacheCost(seconds: 10))
 
         var fillers = 0

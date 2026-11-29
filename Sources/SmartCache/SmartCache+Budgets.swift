@@ -8,7 +8,7 @@ extension SmartCache{
                 break
             }
             let before = memoryBytes
-            evict(key)
+            demoteOrEvict(key)
             if memoryBytes >= before{
                 break
             }
@@ -50,12 +50,40 @@ extension SmartCache{
         return configuration.policy.score(candidate, entry.inflation)
     }
 
-    func evict(_ key: Key){
+    func demoteOrEvict(_ key: Key){
         guard let entry = entries[key] else{
             return
         }
         inflation = score(for: entry)
-        remove(key, countingAsEviction: true)
+
+        guard let next = nextTier(after: entry.tier) else{
+            remove(key, countingAsEviction: true)
+            return
+        }
+
+        switch next{
+        case .compressed:
+            guard case .value(let value) = entry.payload,
+                  let data = try? value.encodedForStorage(),
+                  data.count < entry.memoryBytes else{
+                remove(key, countingAsEviction: true)
+                return
+            }
+            var updated = entry
+            updated.payload = .data(data)
+            updated.tier = .compressed
+            updated.memoryBytes = data.count
+            memoryBytes += data.count - entry.memoryBytes
+            entries[key] = updated
+            counters.demotions += 1
+
+        case .memory, .disk:
+            remove(key, countingAsEviction: true)
+        }
+    }
+
+    func nextTier(after tier: StorageTier) -> StorageTier?{
+        configuration.tiers.first{ $0 > tier }
     }
 
     func remove(_ key: Key, countingAsEviction: Bool){
