@@ -189,6 +189,15 @@ from a file.
 - **Disk reads and writes happen on the cache's actor.** Fine for images and JSON,
   not meant for hundreds of megabytes per second.
 
+## Example app
+
+`Example/` is one iOS app that runs the same chat screen on `NSCache`, on
+SmartCache, and on SmartCache with the compressed tier, all under the same 8 MB
+budget. Photos the user sent are read from the device, photos they received are
+downloaded over the real network, so the difference in refetch cost is part of
+the scenario rather than something the demo invents. See
+[Example/README.md](Example/README.md) for the measured numbers.
+
 ## For AI agents
 
 The repository ships an [Agent Skill](https://agentskills.io/specification) at
