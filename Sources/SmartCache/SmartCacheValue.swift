@@ -26,20 +26,3 @@ public protocol SmartCacheValue: Sendable{
     /// Restores a value from the representation produced by ``encodedForStorage()``.
     static func decoded(from data: Data) throws -> Self
 }
-
-extension Data: SmartCacheValue{
-    /// The number of bytes in the data.
-    public var cacheByteSize: Int{
-        count
-    }
-
-    /// Returns the data itself; nothing has to be encoded.
-    public func encodedForStorage() throws -> Data{
-        self
-    }
-
-    /// Returns the data itself; nothing has to be decoded.
-    public static func decoded(from data: Data) throws -> Data{
-        data
-    }
-}
