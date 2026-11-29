@@ -28,3 +28,9 @@ struct Blob: SmartCacheValue{
 }
 
 let kilobyte = 1024
+
+func temporaryDirectory() -> URL{
+    FileManager.default.temporaryDirectory
+        .appendingPathComponent("SmartCacheTests", isDirectory: true)
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+}

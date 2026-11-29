@@ -5,11 +5,25 @@ public struct SmartCacheConfiguration: Sendable{
     /// How many bytes may be held in memory, across the decoded and compressed tiers.
     public var memoryLimit: Int
 
+    /// How many bytes may be held on disk.
+    public var diskLimit: Int
+
     /// Tiers the cache is allowed to use, fastest first.
     ///
-    /// Drop ``StorageTier/compressed`` if encoding your values is expensive
-    /// enough that you would rather refetch them.
+    /// Drop ``StorageTier/disk`` for a memory-only cache, or drop
+    /// ``StorageTier/compressed`` if encoding your values is expensive enough
+    /// that you would rather refetch them.
     public var tiers: [StorageTier]
+
+    /// Folder for the disk tier.
+    ///
+    /// When `nil`, the cache uses `Caches/SmartCache/<name>` and clears it on
+    /// creation, because refetch costs measured in a previous launch are no
+    /// longer trustworthy.
+    public var diskDirectory: URL?
+
+    /// Name used for the default disk folder and for telling instances apart.
+    public var name: String
 
     /// Decides which entry leaves when the cache is over budget.
     public var policy: EvictionPolicy
@@ -23,25 +37,34 @@ public struct SmartCacheConfiguration: Sendable{
     /// Creates a configuration.
     /// - Parameters:
     ///   - memoryLimit: How many bytes the cache may hold in memory.
+    ///   - diskLimit: How many bytes the cache may hold on disk.
     ///   - tiers: Tiers the cache may use; an empty list falls back to decoded memory only.
     ///   - policy: Which entry leaves first; ``EvictionPolicy/gdsf`` by default.
+    ///   - diskDirectory: Folder for the disk tier, or `nil` for the default one.
+    ///   - name: Name used for the default disk folder.
     ///   - meteredCostMultiplier: How much more a metered fetch is worth.
     ///   - defaultCost: Refetch cost assumed for values inserted without one.
     public init(
         memoryLimit: Int = 32 * 1024 * 1024,
-        tiers: [StorageTier] = [.memory, .compressed],
+        diskLimit: Int = 128 * 1024 * 1024,
+        tiers: [StorageTier] = [.memory, .compressed, .disk],
         policy: EvictionPolicy = .gdsf,
+        diskDirectory: URL? = nil,
+        name: String = "default",
         meteredCostMultiplier: Double = 2,
         defaultCost: CacheCost = .unknown
     ){
         self.memoryLimit = max(0, memoryLimit)
+        self.diskLimit = max(0, diskLimit)
         self.tiers = tiers.isEmpty ? [.memory] : tiers.sorted()
         self.policy = policy
+        self.diskDirectory = diskDirectory
+        self.name = name
         self.meteredCostMultiplier = max(1, meteredCostMultiplier)
         self.defaultCost = defaultCost
     }
 
-    /// Thirty-two megabytes in memory, compressing before dropping, ranked by ``EvictionPolicy/gdsf``.
+    /// Thirty-two megabytes in memory, 128 MB on disk, all three tiers, ranked by ``EvictionPolicy/gdsf``.
     public static let `default` = SmartCacheConfiguration()
 
     /// A cache that only ever uses memory.
@@ -51,6 +74,7 @@ public struct SmartCacheConfiguration: Sendable{
     public static func memoryOnly(limit: Int, compressing: Bool = true) -> SmartCacheConfiguration{
         SmartCacheConfiguration(
             memoryLimit: limit,
+            diskLimit: 0,
             tiers: compressing ? [.memory, .compressed] : [.memory]
         )
     }
